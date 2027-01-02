@@ -706,6 +706,31 @@ module Harness
       end
       sent
     end
+
+    # Stubs DRC.bput as {#bput_replying_to} does, but keeps each command with
+    # everything it was sent with: the options Hash (when given) and the
+    # patterns, as bput received them. Raises once 40 commands have gone out,
+    # so a retry that never stops fails fast.
+    #
+    # @param replies [Hash{String => Array<String>}] command => the lines the
+    #   game sends after it; a command not listed gets no line back ('')
+    # @return [Array<Array(String, Array)>] [command, arguments after it] per
+    #   send, in order; filled as the example runs
+    # @example
+    #   calls = bput_calls('stalk #444' => ['You move into position'])
+    #   # ... run the code ...
+    #   _command, args = calls.first
+    #   args.first # => { 'timeout' => 3 }
+    def bput_calls(replies = {})
+      calls = []
+      allow(DRC).to receive(:bput) do |command, *patterns|
+        calls << [command, patterns]
+        raise "runaway: #{calls.size} commands sent" if calls.size >= 40
+
+        game_reply(replies.fetch(command, []), patterns)
+      end
+      calls
+    end
   end
 
   class Script
@@ -974,6 +999,7 @@ module Harness
     @@_roundtime_end = 0
     @@_room_description = nil
     @@_prepared_spell = 'None'
+    @@_stream_features = [:links]
 
     def self._reset
       @@_room_title = nil
@@ -985,6 +1011,27 @@ module Harness
       @@_roundtime_end = 0
       @@_room_description = nil
       @@_prepared_spell = 'None'
+      @@_stream_features = [:links]
+    end
+
+    # Whether this session's stream has shown a capability (lich-5
+    # XMLData.stream_feature?, xmlparser.rb). :links is set once the parser
+    # has seen a linked item (<a exist="...">). Defaults to [:links]: since
+    # lich-5 5.23.0 every session gets the linked stream unless the front
+    # end's own handshake is kept (--keep-fe-string), whose legacy stream
+    # sends no links. Override per example, e.g.
+    #   allow(XMLData).to receive(:stream_feature?).with(:links).and_return(false)
+    #
+    # @param feature [Symbol] e.g. :links
+    # @return [Boolean]
+    def self.stream_feature?(feature)
+      @@_stream_features.include?(feature)
+    end
+
+    # @param features [Array<Symbol>] the capabilities the stream has shown
+    # @return [Array<Symbol>]
+    def self.stream_features=(features)
+      @@_stream_features = features
     end
 
     # The spell the game shows as being prepared (lich-5 XMLData.prepared_spell):
@@ -1129,6 +1176,15 @@ module Harness
     args = OpenStruct.new($parsed_args.dup || {})
     args.flex = 'test'
     args
+  end
+
+  # Lich's display_args (lib/global_defs.rb): prints a script's call format
+  # and argument descriptions, as parse_args does on a bad call.
+  #
+  # @param data [Array<Array<Hash>>] the script's argument forms
+  # @return [void]
+  def display_args(data)
+    ArgParserModel.display_args(data)
   end
 
   # Mirrors Lich's global variable (Script.current.vars): [0] is the raw
@@ -1896,6 +1952,18 @@ module Harness
         reply[STACK_COUNT_PATTERN, 1].to_i
       end
 
+      # lich-5's DRCI.item_ref (common-items.rb, public since 5.15.0): an
+      # item reference limited to the character's belongings, "my " once in
+      # front, a "my ..." or "#<id>" reference as given, nil as nil.
+      #
+      # @param value [String, nil]
+      # @return [String, nil]
+      def item_ref(value)
+        return value if value.nil? || value =~ /^(my |#)/i
+
+        "my #{value}"
+      end
+
       def in_hands?(*_args); false; end
       def in_left_hand?(*_args); false; end
       def in_right_hand?(*_args); false; end
@@ -2519,35 +2587,51 @@ module Harness
         # @param noun_from_server [Boolean] false models the legacy stream,
         #   where Lich derives the noun from the name's last word instead of
         #   reading a link noun.
-        def initialize(id, noun, name, dead: false, hostile: true, noun_from_server: true)
+        # @param statuses [Array<String>] statuses <crtrStatus> reports, e.g.
+        #   ['hidden'], as lich-5 stores them (lowercase strings).
+        def initialize(id, noun, name, dead: false, hostile: true, noun_from_server: true, statuses: [], disengaged: false)
           @id = id
           @noun = noun
           @name = name
           @dead = dead
           @hostile = hostile
+          @disengaged = disengaged
           @noun_from_server = noun_from_server
+          @statuses = statuses.map { |status| status.to_s.downcase }.freeze
         end
 
         # Classification flag check, as lich-5 CreatureInstance#crtr_flag?.
         #
         # @param key [String, Symbol] classification key, e.g. :dead.
-        # @return [Boolean] true only for :dead / :hostile when seeded so.
+        # @return [Boolean] true only for :dead / :hostile / :disengaged when
+        #   seeded so (lich-5 sets :disengaged from <crtrStatus disengaged="1">:
+        #   the creature is not engaged with this character).
         def crtr_flag?(key)
           case key.to_sym
           when :dead then @dead == true
           when :hostile then @hostile == true
+          when :disengaged then @disengaged == true
           else false
           end
         end
 
+        # Whether a status is active, as lich-5 CreatureInstance#has_status?.
+        # The harness keeps the seeded statuses and never expires them.
+        #
+        # @param status [String, Symbol] canonical status name, e.g. 'hidden'.
+        # @return [Boolean]
+        def has_status?(status)
+          @statuses.include?(status.to_s.downcase)
+        end
+
         # Whether a status or classification flag is active, as lich-5
-        # CreatureInstance#flag_active?. The harness tracks no timed statuses,
-        # so this is the classification flag alone.
+        # CreatureInstance#flag_active?: a seeded status or a classification
+        # flag.
         #
         # @param key [String, Symbol] status or classification key.
         # @return [Boolean]
         def flag_active?(key)
-          crtr_flag?(key)
+          has_status?(key) || crtr_flag?(key)
         end
 
         # The DragonRealms attack rule from lich-5: not reported dead.

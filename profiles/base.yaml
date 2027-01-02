@@ -15,6 +15,7 @@ burgle_town:
 athletics_town:
 trade_town:
 # Town whose base-theurgy.yaml data (altar, shops, holy water) theurgy uses; shopping copper comes from its bank.
+# carve-bead forages its limb in this town's limb foraging room too.
 theurgy_town:
 
 # Cap on time crossing-training runs
@@ -225,7 +226,7 @@ always_use_maneuvers: false
 # A battle cry will be chosen from this list in sequential order unless overridden by `battle_cry_cycle`.
 # You can refine criteria for when and what to roar/scream, similar to configuring `offensive_spells`.
 # == Options
-#   target_enemy: optional name of critter to roar/scream at, default is who you're facing/engaged
+#   target_enemy: optional noun of the critter to roar/scream at; default is the first critter combat-trainer can pick (not ignored, hidden or nameless), named by its id
 #   min_threshold: optional, number of critters that must be in room before use this ability, default 1
 #   max_threshold: optional, number of critters that above which you won't use this ability, default infinity
 #   command: optional, customize the exact phrase to perform the scream/roar
@@ -276,7 +277,9 @@ dance_actions:
   - weave
 
 # how many times to retry a failed analyze when using Analyze in training_abilities
-# (no holes found, or no target to face; the first FACE NEXT that turns to a new target is free)
+# (no holes found, or the creature's id is gone). Each tick has one free pass, shared by a gone creature and one out of reach while
+# another is at melee: the first of either moves on to the next creature for free, any later one counts. A creature out of reach is
+# still engaged when the retries run out.
 combat_analyze_retry_count: 3
 # Empath setting for using script empathylink script for combat. True means you have Hodierna to use that linking method. False means you use the standard linking method.
 has_hodierna: false
@@ -579,7 +582,7 @@ warhorn:
 warhorn_cooldown: 1200
 # Define the noun to turn on egg usage in combat. Cooldown is 15 minutes.
 egg:
-# noun of the prayer mat to use in training_abilities
+# noun of the prayer mat to use in training_abilities and theurgy: its whole noun (e.g. prayer tapestry, not prayer tap)
 prayer_mat:
 # optional container to bypass default mat storage in theurgy_supply_container
 prayer_mat_container:
@@ -641,6 +644,8 @@ empty_hunting_room_messages:
   # - This looks like a good room. I hope I'm not taking it from anyone.
   # - My eyes aren't so good. Did I miss someone in the room?
 # a list of friends who hunt in the same zones. If you both add each other to this list you may share a room together.
+# combat-trainer also treats a creature one of them (or anyone in your group) is fighting as free to take,
+# where it otherwise leaves creatures other players are fighting alone.
 hunting_buddies:
 # Max number of hunting buddies you want in room with you
 hunting_buddies_max: 2
@@ -831,6 +836,10 @@ town_repairer:
 
 # Set a room for spells training via magic-training script.
 magic_training_room:
+# When true, magic-training also runs attunement for one perceive in
+# magic_training_room before the first cast, then before the next cast once
+# 60-65 seconds have passed since the last run finished.
+magic_training_attunement: false
 # Spellcasting (and Khri) settings
 use_harness_when_arcana_locked: false
 combat_trainer_buffs_force_cambrinth: true
@@ -1024,7 +1033,7 @@ crossing_training:
 use_research: false
 research_skills:
 water_holder:
-# a metal weapon to strike flint on (lighters don't strike flint: set theurgy_lighter for a lighter)
+# a metal weapon to strike flint on, by its whole noun (e.g. sword, not swo; lighters don't strike flint: set theurgy_lighter for a lighter)
 flint_lighter:
 # theurgy: a lighter (e.g. crocodile) to light the incense ritual's incense with, in place of flint.
 # Got from theurgy_supply_container, else wherever you carry it, and put back after.
